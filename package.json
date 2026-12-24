@@ -12,7 +12,8 @@
     "start": "electron-vite preview",
     "start:app": "electron .",
     "pack": "npm run build && electron-builder --dir",
-    "dist": "npm run build && electron-builder"
+    "dist": "npm run build && electron-builder",
+    "test": "node --test tests/*.test.cjs"
   },
   "dependencies": {
     "@nut-tree-fork/nut-js": "^4.2.6",

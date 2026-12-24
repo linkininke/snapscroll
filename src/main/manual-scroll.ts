@@ -282,6 +282,7 @@ export class ManualScrollSession {
     this.frames = []
 
     const first = await capture(this.rect, this.callbacks)
+    if (!this.running) return
     this.frames.push(first)
     this.callbacks.onFrameCount?.(this.frames.length)
     this.callbacks.onStatus?.('长截图中，请滚动窗口，完成后点按钮或按 F1')
@@ -341,6 +342,7 @@ export class ManualScrollSession {
         continue
       }
 
+      if (!this.running) break
       if (frameSimilarity(last, curr) > 0.994) continue
 
       const append = findAppendHeight(last, curr)

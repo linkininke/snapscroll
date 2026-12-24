@@ -1,5 +1,13 @@
 import { contextBridge, ipcRenderer } from 'electron'
 
+type StartPayload = { mode: 'region' | 'scroll'; cursor?: { x: number; y: number } }
+
+// Cache the current mode even if the renderer subscribes after the initial IPC.
+let latestStart: StartPayload | undefined
+ipcRenderer.on('overlay:start', (_event, payload: StartPayload) => {
+  latestStart = payload
+})
+
 contextBridge.exposeInMainWorld('overlayApi', {
   cancel: () => ipcRenderer.invoke('overlay:cancel'),
   confirm: (
@@ -22,6 +30,7 @@ contextBridge.exposeInMainWorld('overlayApi', {
       payload: { mode: 'region' | 'scroll'; cursor?: { x: number; y: number } }
     ): void => cb(payload)
     ipcRenderer.on('overlay:start', listener)
+    if (latestStart) cb(latestStart)
     return () => ipcRenderer.removeListener('overlay:start', listener)
   }
 })

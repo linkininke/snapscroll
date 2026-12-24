@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
 
-type Hotkeys = { capture: string; fullscreen: string }
+type Hotkeys = { capture: string; scroll: string; fullscreen: string }
 
 export default function App(): React.JSX.Element {
   const [hotkeys, setHotkeys] = useState<Hotkeys>({
     capture: 'F1',
+    scroll: 'Shift+F1',
     fullscreen: 'F2'
   })
   const [status, setStatus] = useState('就绪 · 关闭窗口后仍在托盘运行')
@@ -46,6 +47,10 @@ export default function App(): React.JSX.Element {
             <kbd>{hotkeys.capture}</kbd>
           </li>
           <li>
+            <span>直接长截图（选区即开始）</span>
+            <kbd>{hotkeys.scroll}</kbd>
+          </li>
+          <li>
             <span>全屏截图</span>
             <kbd>{hotkeys.fullscreen}</kbd>
           </li>
@@ -55,6 +60,9 @@ export default function App(): React.JSX.Element {
       <section className="actions">
         <button type="button" className="btn primary" onClick={() => void window.snapscroll.startRegion()}>
           开始截图
+        </button>
+        <button type="button" className="btn accent" onClick={() => void window.snapscroll.startScroll()}>
+          直接长截图
         </button>
         <button type="button" className="btn ghost" onClick={() => void window.snapscroll.openCaptureDir()}>
           打开保存目录

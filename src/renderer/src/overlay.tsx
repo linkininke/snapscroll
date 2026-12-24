@@ -1,8 +1,7 @@
 import { StrictMode, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles/overlay.css'
-
-type Mode = 'region' | 'scroll'
+import { SelectionFlow, type Mode } from './selection-flow'
 type Point = { sx: number; sy: number; cx: number; cy: number }
 type ScreenRect = { x: number; y: number; width: number; height: number }
 type RectPx = {
@@ -71,6 +70,7 @@ function OverlayApp(): React.JSX.Element {
   const [current, setCurrent] = useState<Point | null>(null)
   const [finished, setFinished] = useState<RectPx | null>(null)
   const [hoverWindow, setHoverWindow] = useState<ScreenRect | null>(null)
+  const flow = useRef(new SelectionFlow()).current
   const dragging = useRef(false)
   const moved = useRef(false)
   const finishedRef = useRef(false)
@@ -105,7 +105,9 @@ function OverlayApp(): React.JSX.Element {
   useEffect(() => {
     return window.overlayApi.onStart((p) => {
       setHintMode(p.mode)
+      flow.start(p.mode)
       reset()
+      hoverReq.current++
       setHoverWindow(null)
       lastHoverKey.current = ''
       const cx = p.cursor?.x ?? window.screenX + window.innerWidth / 2
@@ -115,25 +117,29 @@ function OverlayApp(): React.JSX.Element {
     })
   }, [])
 
+  const cancel = (): void => {
+    flow.cancel()
+    dragging.current = false
+    hoverReq.current++
+    void window.overlayApi.cancel()
+  }
+
+  const confirm = (mode: Mode): void => {
+    if (!finished || !flow.confirmSelected()) return
+    void window.overlayApi.confirm(
+      { x: finished.x, y: finished.y, width: finished.w, height: finished.h },
+      mode
+    )
+  }
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
-        void window.overlayApi.cancel()
+        cancel()
         return
       }
-      if (!finished) return
-      if (e.key === 'Enter') {
-        void window.overlayApi.confirm(
-          { x: finished.x, y: finished.y, width: finished.w, height: finished.h },
-          'region'
-        )
-      }
-      if (e.key === 's' || e.key === 'S') {
-        void window.overlayApi.confirm(
-          { x: finished.x, y: finished.y, width: finished.w, height: finished.h },
-          'scroll'
-        )
-      }
+      if (e.key === 'Enter') confirm('region')
+      if (e.key === 's' || e.key === 'S') confirm('scroll')
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -147,11 +153,10 @@ function OverlayApp(): React.JSX.Element {
   })
 
   const onPointerDown = (e: React.PointerEvent): void => {
-    if (finished) {
-      const target = e.target as HTMLElement
-      if (target.closest('.action-bar')) return
-      reset()
-    }
+    if (e.button !== 0 || dragging.current) return
+    const target = e.target as HTMLElement
+    if (target.closest('.action-bar') || !flow.beginSelection()) return
+    if (finished) reset()
     dragging.current = true
     moved.current = false
     ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
@@ -178,7 +183,15 @@ function OverlayApp(): React.JSX.Element {
     setCurrent(p)
   }
 
-  const finishWithScreenRect = (r: ScreenRect, kind: 'window' | 'custom'): void => {
+  const finishWithScreenRect = (r: ScreenRect, kind: 'window' | 'custom', token: number): void => {
+    const action = flow.acceptSelection(token)
+    if (action === 'ignore') return
+    if (action === 'start-scroll') {
+      // In the dedicated long-capture mode, the selection itself starts the session.
+      finishedRef.current = true
+      void window.overlayApi.confirm(r, 'scroll')
+      return
+    }
     const client = toClientRect(r)
     finishedRef.current = true
     setFinished({
@@ -194,23 +207,28 @@ function OverlayApp(): React.JSX.Element {
   const onPointerUp = (e: React.PointerEvent): void => {
     if (!dragging.current || !start) return
     dragging.current = false
+    const token = flow.resolveSelection()
+    if (token === null) return
     const end = pointFromEvent(e)
     setCurrent(end)
 
     // 未拖拽：截取鼠标下当前窗口（微信等）
     if (!moved.current) {
       void window.overlayApi.windowAt({ x: end.sx, y: end.sy }).then((rect) => {
+        if (!flow.isResolving(token)) return
         if (rect) {
           setHoverWindow(null)
-          finishWithScreenRect(rect, 'window')
+          finishWithScreenRect(rect, 'window', token)
           return
         }
         // 回退：用悬停缓存
         if (hoverWindow) {
-          finishWithScreenRect(hoverWindow, 'window')
+          finishWithScreenRect(hoverWindow, 'window', token)
           return
         }
-        void window.overlayApi.cancel()
+        cancel()
+      }).catch(() => {
+        if (flow.isResolving(token)) cancel()
       })
       return
     }
@@ -221,12 +239,12 @@ function OverlayApp(): React.JSX.Element {
     const h = Math.abs(end.sy - start.sy)
 
     if (w < DRAG_THRESHOLD || h < DRAG_THRESHOLD) {
-      void window.overlayApi.cancel()
+      cancel()
       return
     }
 
     setHoverWindow(null)
-    finishWithScreenRect({ x, y, width: w, height: h }, 'custom')
+    finishWithScreenRect({ x, y, width: w, height: h }, 'custom', token)
   }
 
   const liveCustom =
@@ -244,14 +262,6 @@ function OverlayApp(): React.JSX.Element {
     ? { left: finished.left, top: finished.top, width: finished.width, height: finished.height }
     : liveCustom ?? hoverClient
 
-  const confirm = (mode: Mode): void => {
-    if (!finished) return
-    void window.overlayApi.confirm(
-      { x: finished.x, y: finished.y, width: finished.w, height: finished.h },
-      mode
-    )
-  }
-
   const barStyle = finished
     ? {
         // 右缘与选区右缘对齐（与第二步完成浮条一致）
@@ -264,7 +274,9 @@ function OverlayApp(): React.JSX.Element {
     ? finished.kind === 'window'
       ? '已选中窗口（可截微信）· 点右下角截图/长截图 · Esc 取消'
       : '自定义选区 · 点右下角截图/长截图 · Esc 取消'
-    : '移到微信窗口上应跟随高亮 · 单击截该窗 · 拖拽自定义 · Esc 取消'
+    : hintMode === 'scroll'
+      ? '长截图 · 单击窗口或拖拽选区即开始 · 滚动后仅需完成一次 · Esc 取消'
+      : '移到微信窗口上应跟随高亮 · 单击截该窗 · 拖拽自定义 · Esc 取消'
 
   return (
     <div
@@ -272,6 +284,7 @@ function OverlayApp(): React.JSX.Element {
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
+      onPointerCancel={() => { if (dragging.current) cancel() }}
     >
       <div className="hint">{hint}</div>
 

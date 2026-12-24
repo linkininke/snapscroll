@@ -28,11 +28,13 @@ export type CaptureMode = 'region' | 'scroll'
 
 const HOTKEY_CANDIDATES = {
   capture: ['F1', 'Alt+1', 'CommandOrControl+Alt+1'],
+  scroll: ['Shift+F1', 'Alt+3', 'CommandOrControl+Alt+3'],
   fullscreen: ['F2', 'Alt+2', 'CommandOrControl+Alt+2']
 } as const
 
 const HOTKEYS = {
   capture: 'F1',
+  scroll: 'Shift+F1',
   fullscreen: 'F2'
 }
 
@@ -44,6 +46,8 @@ let busy = false
 let quitting = false
 let scrollSession: ManualScrollSession | null = null
 let escapeHotkeyBound = false
+let scrollStarting = false
+let scrollStartGeneration = 0
 
 const CAPTURE_DIR = 'E:\\截图文件'
 
@@ -72,13 +76,13 @@ function closeAllPinWindows(): void {
 }
 
 function captureUiActive(): boolean {
-  if (scrollSession) return true
+  if (scrollSession || scrollStarting) return true
   if (overlayWindow && !overlayWindow.isDestroyed() && overlayWindow.isVisible()) return true
   return BrowserWindow.getAllWindows().some((w) => !w.isDestroyed() && isPinWindow(w))
 }
 
 function handleEscapeHotkey(): void {
-  if (scrollSession) {
+  if (scrollSession || scrollStarting) {
     cancelManualScroll()
     syncEscapeHotkey()
     return
@@ -134,6 +138,12 @@ async function showOverlay(mode: CaptureMode): Promise<void> {
   if (!overlayWindow || overlayWindow.isDestroyed()) {
     overlayWindow = createOverlayWindow(isDev())
   }
+  const win = overlayWindow
+  // On first launch, do not send the mode before the page/preload has loaded.
+  if (win.webContents.isLoadingMainFrame()) {
+    await new Promise<void>((resolve) => win.webContents.once('did-stop-loading', resolve))
+  }
+  if (win.isDestroyed() || overlayWindow !== win || busy || scrollSession || captureMode !== mode) return
 
   const displays = screen.getAllDisplays()
   const bounds = displays.reduce(
@@ -190,6 +200,9 @@ function hideScrollBar(): void {
 async function startManualScroll(rect: Rect): Promise<void> {
   if (busy) return
   busy = true
+  scrollStarting = true
+  const generation = ++scrollStartGeneration
+  syncEscapeHotkey()
 
   try {
     // 彻底收起选区层，把鼠标还给桌面，用户可自由滚当前焦点/鼠标下的窗口
@@ -200,6 +213,7 @@ async function startManualScroll(rect: Rect): Promise<void> {
       mainWindow.hide()
     }
     await sleep(150)
+    if (generation !== scrollStartGeneration) return
 
     const display = screen.getPrimaryDisplay().workArea
     // 与 overlay 第一次操作栏完全同一套坐标（见 overlay.tsx barStyle）
@@ -224,9 +238,8 @@ async function startManualScroll(rect: Rect): Promise<void> {
     }
     scrollBarWindow = createScrollBarWindow(isDev(), anchor)
     scrollBarWindow.setAlwaysOnTop(true, 'screen-saver')
-    scrollBarWindow.showInactive()
 
-    scrollSession = new ManualScrollSession(rect, {
+    const session = new ManualScrollSession(rect, {
       onFrameCount: (count) => {
         if (scrollBarWindow && !scrollBarWindow.isDestroyed()) {
           scrollBarWindow.webContents.send('scroll-bar:frames', count)
@@ -239,9 +252,16 @@ async function startManualScroll(rect: Rect): Promise<void> {
         }
       }
     })
-    await scrollSession.start()
+    scrollSession = session
+    await session.start()
+    if (generation !== scrollStartGeneration) return
+    scrollStarting = false
+    scrollBarWindow?.showInactive()
     syncEscapeHotkey()
   } catch (err) {
+    if (generation !== scrollStartGeneration) return
+    scrollStarting = false
+    scrollSession?.cancel()
     scrollSession = null
     hideScrollBar()
     busy = false
@@ -254,7 +274,7 @@ async function startManualScroll(rect: Rect): Promise<void> {
 }
 
 async function finishManualScroll(): Promise<void> {
-  if (!scrollSession) return
+  if (!scrollSession || scrollStarting) return
   const session = scrollSession
   scrollSession = null
   hideScrollBar()
@@ -278,6 +298,8 @@ async function finishManualScroll(): Promise<void> {
 }
 
 function cancelManualScroll(): void {
+  scrollStartGeneration++
+  scrollStarting = false
   if (scrollSession) {
     scrollSession.cancel()
     scrollSession = null
@@ -347,6 +369,7 @@ function registerHotkeys(): void {
         return
       }
     }
+    HOTKEYS[key] = '未注册'
     console.warn(`[hotkey] ${key} 注册失败，可能被其他程序占用`)
   }
 
@@ -357,6 +380,13 @@ function registerHotkeys(): void {
       return
     }
     void showOverlay('region')
+  })
+  bind('scroll', () => {
+    if (scrollSession || scrollStarting) {
+      void finishManualScroll()
+      return
+    }
+    void showOverlay('scroll')
   })
   bind('fullscreen', () => void doFullscreenCapture())
 
@@ -371,7 +401,10 @@ function registerIpc(): void {
     syncEscapeHotkey()
   })
 
-  ipcMain.handle('overlay:confirm', async (_e, rect: Rect, mode?: CaptureMode) => {
+  ipcMain.handle('overlay:confirm', async (e, rect: Rect, mode?: CaptureMode) => {
+    // Ignore stale/double confirmations after Escape or after the overlay has closed.
+    if (busy || !overlayWindow || overlayWindow.isDestroyed() ||
+        !overlayWindow.isVisible() || e.sender !== overlayWindow.webContents) return
     if (mode === 'region' || mode === 'scroll') {
       captureMode = mode
     }
@@ -393,6 +426,7 @@ function registerIpc(): void {
 
   ipcMain.handle('app:get-hotkeys', () => ({
     capture: HOTKEYS.capture,
+    scroll: HOTKEYS.scroll,
     fullscreen: HOTKEYS.fullscreen
   }))
 
@@ -500,6 +534,7 @@ if (!gotLock) {
 
       createTray({
         capture: () => void showOverlay('region'),
+        scroll: () => void showOverlay('scroll'),
         fullscreen: () => void doFullscreenCapture(),
         showMain: () => showMainWindow(),
         openDir: () => {

@@ -19,7 +19,7 @@ export function createMainWindow(
 ): BrowserWindow {
   const win = new BrowserWindow({
     width: 420,
-    height: 540,
+    height: 590,
     show: false,
     resizable: false,
     title: '截图助手',

@@ -5,6 +5,7 @@ let tray: Tray | null = null
 
 export type TrayActions = {
   capture: () => void
+  scroll: () => void
   fullscreen: () => void
   showMain: () => void
   openDir: () => void
@@ -24,6 +25,10 @@ export function createTray(actions: TrayActions): Tray {
       label: '截图（区域 / 长截图）',
       accelerator: 'F1',
       click: () => actions.capture()
+    },
+    {
+      label: '直接长截图',
+      click: () => actions.scroll()
     },
     {
       label: '全屏截图',

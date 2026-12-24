@@ -3,7 +3,7 @@ export {}
 declare global {
   interface Window {
     snapscroll: {
-      getHotkeys: () => Promise<{ capture: string; fullscreen: string }>
+      getHotkeys: () => Promise<{ capture: string; scroll: string; fullscreen: string }>
       openCaptureDir: () => Promise<string>
       startRegion: () => Promise<void>
       startScroll: () => Promise<void>

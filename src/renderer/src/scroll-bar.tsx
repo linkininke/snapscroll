@@ -2,13 +2,13 @@ import { StrictMode, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles/scroll-bar.css'
 
-/** 与第一次选区栏里的「长截图」图标一致 */
+/** 明确区分开始与完成 */
 function IconScrollDone(): React.JSX.Element {
   return (
     <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
       <rect x="6" y="3" width="12" height="18" rx="2" fill="none" stroke="currentColor" strokeWidth="1.8" />
       <path
-        d="M12 7v10M9.5 9.5L12 7l2.5 2.5M9.5 14.5L12 17l2.5-2.5"
+        d="M8.7 12.2l2.4 2.4 4.4-5.2"
         fill="none"
         stroke="currentColor"
         strokeWidth="1.6"
@@ -27,7 +27,7 @@ function ScrollBarApp(): React.JSX.Element {
   }, [])
 
   return (
-    <div className="action-bar" title="完成长截图（或再按 F1）">
+    <div className="action-bar" title="完成长截图（或再按截图快捷键）">
       <span className="count" title="已捕获帧数">
         {frames}
       </span>
@@ -35,6 +35,7 @@ function ScrollBarApp(): React.JSX.Element {
         type="button"
         className="icon-btn preferred"
         title="完成长截图"
+        aria-label="完成长截图"
         onClick={() => void window.scrollBarApi.finish()}
       >
         <IconScrollDone />
